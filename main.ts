@@ -54,10 +54,30 @@ function preflight(): string[] {
     const path = join(shotsDir, name);
     const bytes = statSync(path).size;
     if (bytes > 262144) problems.push(`screenshots/${name} is ${bytes} bytes (max 262144)`);
-    const head = readFileSync(path).subarray(0, 3);
+    const buf = readFileSync(path);
+    const head = buf.subarray(0, 3);
     const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
     const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e;
     if (!isJpeg && !isPng) problems.push(`screenshots/${name} is neither a JPEG nor a PNG`);
+    // The grading gate refuses any screenshot whose long side exceeds
+    // 1280 pixels, so read the JPEG frame header and refuse it here
+    // first, while the shot can still be retaken at 1280x800.
+    if (isJpeg) {
+      let at = 2;
+      while (at + 9 < buf.length && buf[at] === 0xff) {
+        const marker = buf[at + 1];
+        const length = buf.readUInt16BE(at + 2);
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          const height = buf.readUInt16BE(at + 5);
+          const width = buf.readUInt16BE(at + 7);
+          if (Math.max(width, height) > 1280) {
+            problems.push(`screenshots/${name} is ${width}x${height}; its long side is over 1280 pixels`);
+          }
+          break;
+        }
+        at += 2 + length;
+      }
+    }
   }
   return problems;
 }
